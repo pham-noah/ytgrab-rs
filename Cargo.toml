@@ -26,6 +26,11 @@ unicode-segmentation = "1"
 notify-rust = "4"
 sha2 = "0.10"
 
+[dev-dependencies]
+# gpui's own harness: TestAppContext opens a headless window and dispatches real keystrokes and
+# clicks into it. Cargo unifies the feature into test builds only, the app still ships without it.
+gpui = { version = "0.2", features = ["test-support"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

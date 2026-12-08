@@ -143,7 +143,7 @@ enum Phase {
     Running,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Tab {
     Downloads,
     History,
@@ -242,6 +242,10 @@ struct Stats {
 }
 
 struct Downloader {
+    /// Where focus parks when the element that had it leaves the screen — a tab switch destroys
+    /// the input that held it, and gpui would keep dispatching keys at a node that is gone, so
+    /// every shortcut after the first one would be dead until a click.
+    root_focus: FocusHandle,
     input: Entity<TextInput>,
     /// Type-to-narrow on the History tab. Lives beside the list rather than in it so a repaint
     /// keeps the query, and Ctrl+F jumps into it from anywhere.
@@ -384,6 +388,7 @@ impl Downloader {
         let settings = Settings::load();
         set_palette(&settings);
         Self {
+            root_focus: cx.focus_handle(),
             input,
             watch_input,
             hist_filter,
@@ -1892,7 +1897,7 @@ impl Downloader {
 
     /// Switch tabs. History is re-read from disk on entry so entries written by an earlier run
     /// show up without a restart.
-    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+    fn set_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if tab == Tab::History {
             self.history = history::load();
         }
@@ -1901,6 +1906,9 @@ impl Downloader {
         // A tab click is a way out of the keyboard sheet too.
         self.shortcuts = false;
         self.tab = tab;
+        // The focused element belonged to the tab that just left the screen. Parking focus on the
+        // root keeps the keymap alive across a switch; Ctrl+F is what puts the caret in a list.
+        window.focus(&self.root_focus);
         cx.notify();
     }
 
@@ -2750,7 +2758,7 @@ impl Downloader {
                     .text_color(if is_active { rgb(on_accent()) } else { rgb(pal().subtext) })
                     .when(!is_active, |d| d.hover(|s| s.text_color(rgb(pal().text))))
                     .child(label.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.set_tab(tab, window, cx)))
             }))
     }
 
@@ -4692,23 +4700,24 @@ impl Render for Downloader {
 
         let mut root = div()
             .id("root")
+            .track_focus(&self.root_focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| this.on_key(ev, cx)))
-            .on_action(cx.listener(|this, _: &ToggleHistory, _window, cx| {
+            .on_action(cx.listener(|this, _: &ToggleHistory, window, cx| {
                 let next = if this.tab == Tab::History { Tab::Downloads } else { Tab::History };
-                this.set_tab(next, cx);
+                this.set_tab(next, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ShowDownloads, _window, cx| {
-                this.set_tab(Tab::Downloads, cx)
+            .on_action(cx.listener(|this, _: &ShowDownloads, window, cx| {
+                this.set_tab(Tab::Downloads, window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &ShowHistory, _window, cx| this.set_tab(Tab::History, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &ShowWatching, _window, cx| this.set_tab(Tab::Watching, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &ShowSettings, _window, cx| this.set_tab(Tab::Settings, cx)),
-            )
+            .on_action(cx.listener(|this, _: &ShowHistory, window, cx| {
+                this.set_tab(Tab::History, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowWatching, window, cx| {
+                this.set_tab(Tab::Watching, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                this.set_tab(Tab::Settings, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &FocusFilter, window, cx| this.focus_filter(window, cx)))
             .on_action(cx.listener(|this, _: &OpenFolder, _window, cx| this.open_folder(cx)))
             .on_action(cx.listener(|this, _: &ToggleShortcuts, _window, cx| {
@@ -4862,6 +4871,22 @@ fn logo_path() -> PathBuf {
     path
 }
 
+/// The whole keymap in one place: `main` installs this list and the keystroke test installs the
+/// same one, so a binding that stops parsing fails the suite instead of only being felt in the GUI.
+fn bind_app_keys(cx: &mut App) {
+    textinput::bind_keys(cx);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-h", ToggleHistory, None),
+        KeyBinding::new("ctrl-1", ShowDownloads, None),
+        KeyBinding::new("ctrl-2", ShowHistory, None),
+        KeyBinding::new("ctrl-3", ShowWatching, None),
+        KeyBinding::new("ctrl-4", ShowSettings, None),
+        KeyBinding::new("ctrl-f", FocusFilter, None),
+        KeyBinding::new("ctrl-/", ToggleShortcuts, None),
+        KeyBinding::new("ctrl-o", OpenFolder, None),
+    ]);
+}
+
 fn main() {
     // Give the process an explicit app identity before any window exists. Without it Windows
     // resolves the taskbar/Task Manager icon by build path, so a stale shell entry (an older
@@ -4889,17 +4914,7 @@ fn main() {
         })
         .detach();
 
-        textinput::bind_keys(cx);
-        cx.bind_keys([
-            KeyBinding::new("ctrl-h", ToggleHistory, None),
-            KeyBinding::new("ctrl-1", ShowDownloads, None),
-            KeyBinding::new("ctrl-2", ShowHistory, None),
-            KeyBinding::new("ctrl-3", ShowWatching, None),
-            KeyBinding::new("ctrl-4", ShowSettings, None),
-            KeyBinding::new("ctrl-f", FocusFilter, None),
-            KeyBinding::new("ctrl-/", ToggleShortcuts, None),
-            KeyBinding::new("ctrl-o", OpenFolder, None),
-        ]);
+        bind_app_keys(cx);
 
         // Reopen where the window was left, unless that spot is on a display that is gone now.
         let saved = window_state::WinState::load().filter(|s| {
@@ -4964,6 +4979,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
 
     /// Speeds come out of yt-dlp as text, so the aggregate in the summary card is only as good as
     /// this parse. The units yt-dlp actually prints are what is pinned here.
@@ -5226,5 +5242,72 @@ mod tests {
         // A missing fast engine is the more important fact, whatever is selected.
         let missing = engine_hint(Engine::Auto, true);
         assert!(missing.contains("Download") || missing.contains("Not available"), "{missing}");
+    }
+
+    /// The tab shortcuts are key bindings dispatched by the keymap, and the link field holds focus,
+    /// so a click test can never reach them — and a synthetic key press on the real window does not
+    /// arrive at all. This drives real keystrokes into the real view inside a headless window, which
+    /// is the only proof that a binding string still parses and reaches its action.
+    #[gpui::test]
+    async fn the_shortcuts_switch_the_real_tabs(cx: &mut TestAppContext) {
+        // Motion off: the tabs are the subject, and a declarative fade would keep asking the test
+        // window for frames that no click or key press has any bearing on.
+        anim::set_motion(false);
+        cx.update(bind_app_keys);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = Downloader::new(cx);
+            // Boot() is what detects the tools, and a test must not shell out to yt-dlp. The tab
+            // bar only exists once they are ready, so this is the state the shortcuts live in.
+            view.tools_state = ToolsState::Ready;
+            window.focus(&view.focus_handle(cx));
+            view
+        });
+        // The keymap is matched against the *rendered* frame's dispatch tree, so every press needs
+        // a frame that reflects the state the previous one left behind — exactly what the app does
+        // between real key presses.
+        let press = |cx: &mut VisualTestContext, keys: &str| {
+            let _ = cx.update(|window, cx| window.draw(cx));
+            cx.simulate_keystrokes(keys);
+        };
+
+        let tab = |cx: &mut VisualTestContext| cx.update(|_, app| view.read(app).tab);
+        let shortcuts = |cx: &mut VisualTestContext| cx.update(|_, app| view.read(app).shortcuts);
+
+        assert_eq!(tab(cx), Tab::Downloads, "the download screen is home");
+        press(cx, "ctrl-3");
+        assert_eq!(tab(cx), Tab::Watching);
+        press(cx, "ctrl-2");
+        assert_eq!(tab(cx), Tab::History);
+        // Ctrl+H is the toggle: from History it goes back, it does not land on History again.
+        press(cx, "ctrl-h");
+        assert_eq!(tab(cx), Tab::Downloads);
+        press(cx, "ctrl-4");
+        assert_eq!(tab(cx), Tab::Settings);
+        press(cx, "ctrl-1");
+        assert_eq!(tab(cx), Tab::Downloads);
+        // The keyboard sheet — no click reaches it from a focused input either.
+        press(cx, "ctrl-/");
+        assert!(shortcuts(cx), "ctrl-/ opens the keyboard sheet");
+    }
+
+    /// Typing is the other half of the keyboard: characters reach the focused field and land in it,
+    /// which no click test exercises at all. The link field is the one field on screen at launch.
+    #[gpui::test]
+    async fn typing_lands_in_the_focused_link_field(cx: &mut TestAppContext) {
+        anim::set_motion(false);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = Downloader::new(cx);
+            view.tools_state = ToolsState::Ready;
+            window.focus(&view.focus_handle(cx));
+            view
+        });
+
+        let _ = cx.update(|window, cx| window.draw(cx));
+        cx.simulate_input("https://youtu.be/dQw4w9WgXcQ");
+
+        assert_eq!(
+            cx.update(|_, app| view.read(app).input.read(app).text().to_string()),
+            "https://youtu.be/dQw4w9WgXcQ"
+        );
     }
 }
