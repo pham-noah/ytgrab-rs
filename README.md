@@ -233,3 +233,11 @@ their own licenses; nothing of theirs is compiled into this binary. The optional
 [ytgrab-rs](https://github.com/fitzypopper/ytgrab-rs) (MIT), rebuilt from its v0.2.1 source with
 the two cookie patches in [`engine/firefox-cookies.patch`](engine/firefox-cookies.patch) and
 downloaded on request; it is not linked into the app either.
+
+
+## Working with agents
+
+Read this README and [`AGENTS.md`](AGENTS.md) before changing anything: a pre-tool-call hook in the
+maintainer's agent workspace refuses every call into this repo until both files have been read that
+session. Code lookup on this tree is **CodeGraph first** (`mcp__codegraph__codegraph_explore`), with
+Gortex second for impact and edit checks.
