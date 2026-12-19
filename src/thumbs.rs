@@ -1,8 +1,4 @@
-//! Thumbnail cache and on-demand fetching.
-//!
-//! Rows ask for their picture when they render, so a 1,000-video playlist fetches only the
-//! handful of thumbnails that are actually on screen. Results come back keyed by video id,
-//! never by row number, so a late fetch can't land on the wrong video.
+//! See `docs/adr/0009-thumbnails.md`.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

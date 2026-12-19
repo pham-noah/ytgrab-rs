@@ -1,6 +1,4 @@
-//! The Windows binary carries its own identity: Explorer, the taskbar, alt-tab and the
-//! uninstall list read the icon, product name and version from the .exe's resource section,
-//! not from the window title. Without this the app shows the generic Rust icon everywhere.
+//! See `docs/adr/0014-windows-identity.md`.
 
 fn main() {
     #[cfg(windows)]

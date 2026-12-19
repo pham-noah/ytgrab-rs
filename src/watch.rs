@@ -1,8 +1,4 @@
-//! Playlists ytgrab keeps an eye on.
-//!
-//! A watched playlist is re-read on a timer; whatever was not in it last time is queued for
-//! download without being asked about. That is the music case — a playlist curated on YouTube,
-//! and a music folder that quietly follows it.
+//! See `docs/adr/0012-watch.md`.
 
 use crate::tools;
 use serde::{Deserialize, Serialize};
@@ -77,12 +73,7 @@ pub fn save(list: &[Watch]) {
     }
 }
 
-/// The address a watch should actually be checked at.
-///
-/// YouTube hands out `watch?v=…&list=…` when a song is started from inside a playlist, and that
-/// URL makes yt-dlp read one video: a watch added from one recorded nothing and would never see
-/// a new song. `list=` is pulled out into the playlist address it belongs to; everything else is
-/// left as it was, so a single video can still be watched.
+/// See `docs/adr/0020-watch-url.md`.
 pub fn normalize(url: &str) -> String {
     let url = url.trim();
     let Some(list) = id_param(url, "list") else {

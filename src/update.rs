@@ -1,9 +1,4 @@
-//! Is there a newer ytgrab?
-//!
-//! yt-dlp keeps itself fresh (`tools::newer_ytdlp`), but the app is what ties the pieces
-//! together: when YouTube moves and the interface needs a fix, this is the only way the app
-//! can say so. One request a day against the releases API, stamped in the data dir so a
-//! launch loop does not turn into a request loop.
+//! See `docs/adr/0011-update-check.md`.
 
 use std::io::Read;
 use std::path::PathBuf;

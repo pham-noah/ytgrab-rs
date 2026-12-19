@@ -1,0 +1,21 @@
+{
+ "about": "Comment-line budgets for this repository's files, enforced by scripts/comment_ratchet.py. Updated with --write; see docs/comment-audit-2026-12-19.md.",
+ "counts": {
+  "build.rs": 2,
+  "src/anim.rs": 62,
+  "src/engine.rs": 236,
+  "src/grab.rs": 40,
+  "src/history.rs": 13,
+  "src/logfile.rs": 4,
+  "src/main.rs": 472,
+  "src/notify.rs": 1,
+  "src/settings.rs": 39,
+  "src/textinput.rs": 37,
+  "src/thumbs.rs": 11,
+  "src/tools.rs": 89,
+  "src/update.rs": 14,
+  "src/util.rs": 64,
+  "src/watch.rs": 27,
+  "src/window_state.rs": 9
+ }
+}

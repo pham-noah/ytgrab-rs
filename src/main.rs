@@ -1,6 +1,4 @@
-// No console window, in any build: this is a windowed app, so the only place a terminal used to
-// come from was the dev profile. `test` keeps the console, because the test harness prints its
-// results there and a GUI-subsystem test binary would silently swallow them.
+// See `docs/adr/0006-no-console.md`.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod anim;
@@ -556,12 +554,7 @@ impl Downloader {
         self.stats = s;
     }
 
-    /// Advance every state-based animation by one frame and, if anything is still moving,
-    /// ask for the next frame. Called at the top of `render`, before any widget reads
-    /// `shown` / `overall_shown` / `primary_hover`.
-    ///
-    /// The time-based effects (fades, pulses, the sweeping bar) run inside the element tree and
-    /// drive themselves; only values that *chase a moving target* need this step.
+    /// See `docs/adr/0016-step-animations.md`.
     fn step_animations(&mut self, window: &mut Window) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(anim::MAX_DT);
@@ -711,7 +704,6 @@ impl Downloader {
         }
     }
 
-    /// The ✕ beside the queue filter.
     fn clear_queue_filter(&mut self, cx: &mut Context<Self>) {
         self.queue_filter.update(cx, |input, cx| {
             input.set_text("", cx);
@@ -1095,12 +1087,7 @@ impl Downloader {
                     ),
                 };
                 let on_disk = numbers_on_disk(&folder);
-                // "Get all" mirrors the folder: every song the playlist holds that is not there,
-                // noted or not, which is what makes the button safe to press twice. A check queues
-                // only ids it has never seen.
-                // A song added at the top of a playlist takes the number of a file that is already
-                // there. It goes to the end of the folder instead: arrival order is what the numbers
-                // mean once the playlist starts moving, and nothing already downloaded is renamed.
+                // See `docs/adr/0017-get-all-mirror.md`.
                 let mut spare = on_disk.iter().max().copied().unwrap_or(0) + 1;
                 let mut fresh: Vec<Item> = items
                     .into_iter()
@@ -1196,7 +1183,6 @@ impl Downloader {
         cx.notify();
     }
 
-    /// Delete half-finished files from the partials folder.
     fn sweep_partials(&mut self, cx: &mut Context<Self>) {
         let root = self.settings.out_dir.clone();
         let (files, bytes) = std::thread::spawn(move || engine::clean_partials(&root))
@@ -1560,7 +1546,6 @@ impl Downloader {
         self.launch(Job::Download(entries), Phase::Running, cx);
     }
 
-    /// One row, retried on its own.
     fn retry_one(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.phase != Phase::Idle {
             return;
@@ -2108,12 +2093,7 @@ fn empty_state(glyph: &str, title: &str, lines: &[&str], pulsing: bool) -> Div {
         )
 }
 
-/// An on/off switch: a track with a knob that sits left (off) or right (on).
-///
-/// The knob's animation id carries `on`, so flipping the switch replays a slide from the far side
-/// to its new home — a state-keyed animation with no per-frame bookkeeping. The one side effect
-/// is that the same slide also plays when a Settings page opens with the switch already on;
-/// that reads as the page settling in, so it is left in.
+/// See `docs/adr/0018-switch-animation.md`.
 fn switch(id: (&'static str, usize), on: bool) -> Stateful<Div> {
     let knob = div().w(px(18.)).h(px(18.)).rounded_full().bg(rgb(0xffffff));
     let knob: AnyElement = if anim::motion() {
@@ -2380,12 +2360,7 @@ fn bar_target(it: &Item) -> f32 {
     }
 }
 
-/// The numbers already sitting in a folder, read from the names the engine writes.
-///
-/// A watch that holds most of its playlist must not walk the songs it already has: each one
-/// costs a YouTube lookup only to be told the file is there. The file-name prefix is the record
-/// of it -- `007 - Title.ext` means position 7 is home -- so this is one directory read instead
-/// of two hundred round trips.
+/// See `docs/adr/0019-numbers-on-disk.md`.
 fn numbers_on_disk(dir: &std::path::Path) -> std::collections::HashSet<usize> {
     let mut have = std::collections::HashSet::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -2437,7 +2412,6 @@ fn fmt_left(secs: u64) -> Option<String> {
 /// on every repaint just to know where to draw a pill.
 const TAB_W: f32 = 96.0;
 
-/// Height of a playlist band in the queue.
 const GROUP_H: f32 = 34.0;
 
 /// Flatten the queue into lines: a playlist band above each run of two or more videos from the
@@ -3945,7 +3919,6 @@ impl Downloader {
         )
     }
 
-    /// A row of the flattened queue: a playlist band, or one video.
     fn queue_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.queue_rows.get(ix) {
             Some(QueueRow::Item(i)) => self.row(*i, cx),

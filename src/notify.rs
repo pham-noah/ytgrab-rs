@@ -1,5 +1,4 @@
-//! Desktop notifications. Fire-and-forget on a short-lived thread so a slow
-//! notification daemon can never stall the UI.
+//! See `docs/adr/0007-notifications.md`.
 
 pub fn send(title: &str, body: &str) {
     let (title, body) = (title.to_string(), body.to_string());

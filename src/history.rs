@@ -1,5 +1,4 @@
-//! Download history: one JSON object per line in `<data dir>/ytgrab/history.jsonl`.
-//! Appending is O(1); the file is trimmed when it grows large.
+//! See `docs/adr/0004-history.md`.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;

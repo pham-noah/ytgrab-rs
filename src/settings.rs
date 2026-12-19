@@ -217,7 +217,6 @@ impl Theme {
     pub const ALL: [(Theme, &'static str); 3] =
         [(Theme::Dark, "Dark"), (Theme::Light, "Light"), (Theme::System, "System")];
 
-    /// Whether to draw with the light palette right now.
     pub fn is_light(self) -> bool {
         match self {
             Theme::Dark => false,

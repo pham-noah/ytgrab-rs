@@ -1,10 +1,4 @@
-//! Finds, installs and updates the external programs ytgrab drives:
-//! yt-dlp (downloads), ffmpeg (merging / conversion) and Deno (JS runtime yt-dlp
-//! needs for full YouTube support).
-//!
-//! Managed copies live in `<data dir>/ytgrab/bin` and are preferred over anything
-//! on the PATH, so an update never depends on a system package. Everything we download is
-//! checked against the hash its publisher ships, and run once afterwards to prove it works.
+//! See `docs/adr/0010-tools.md`.
 
 use std::env::consts::{ARCH, OS};
 use std::fs;
@@ -61,7 +55,6 @@ impl Tool {
         }
     }
 
-    /// Argument that makes the tool print its version and exit.
     fn version_flag(self) -> &'static str {
         if self == Tool::Ffmpeg {
             "-version"

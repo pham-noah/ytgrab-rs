@@ -1,8 +1,4 @@
-//! Append-only log at `<data dir>/ytgrab/ytgrab.log`.
-//!
-//! Failures used to surface as one yt-dlp error line and nothing else, which is not enough
-//! to diagnose anything. Every command we run, its full stderr and its exit status go here;
-//! the app's "Copy diagnostics" button hands the tail of this file to the clipboard.
+//! See `docs/adr/0005-log.md`.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;

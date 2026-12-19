@@ -1,8 +1,4 @@
-//! Everything that talks to yt-dlp. Runs on plain threads and reports back over a channel.
-//!
-//! Every message carries the id of the session that produced it. A session's receiver stays
-//! alive in a spawned task after that session ends, so without the tag a late progress line
-//! could land on the rows of a newer list.
+//! See `docs/adr/0002-engine.md`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -103,7 +99,6 @@ pub enum Msg {
     Items(Vec<Item>),
     /// One link could not be read.
     FetchError(String),
-    /// Every link has been looked up.
     FetchDone,
     Status(usize, Status),
     /// Which engine this row is running on, and why it is not the other one.
@@ -835,14 +830,7 @@ fn download_many(batch: &[Entry], cfg: &Cfg, ctl: &Control, out: &Chan) -> Vec<(
     ));
     results
 }
-/// Arguments for a single video, minus the URL itself.
-/// Where the file goes, and where its half-written pieces go.
-///
-/// yt-dlp's `-P temp:` only takes effect when `-o` is relative — with an absolute output path
-/// the fragments are written beside the finished video anyway, which is how `Title.f616.mp4`
-/// ended up in the download folder. So the folder moves into `-P home:` and `-o` keeps just the
-/// name. The temp folder sits inside the download folder on purpose: yt-dlp merges there and
-/// then *moves* the result, and a move across volumes is a second full copy of the file.
+/// See `docs/adr/0015-download-args.md`.
 fn output_args(cmd: &mut Command, cfg: &Cfg, template: &std::path::Path) {
     match template.strip_prefix(&cfg.dir) {
         Ok(rel) => {
