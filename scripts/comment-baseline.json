@@ -8,6 +8,7 @@
   "src/history.rs": 13,
   "src/logfile.rs": 4,
   "src/main.rs": 472,
+  "src/motion.rs": 17,
   "src/notify.rs": 1,
   "src/settings.rs": 39,
   "src/textinput.rs": 37,

@@ -6,6 +6,7 @@ mod engine;
 mod grab;
 mod history;
 mod logfile;
+mod motion;
 mod notify;
 mod settings;
 mod textinput;
@@ -26,9 +27,10 @@ use std::time::{Duration, Instant};
 use gpui::{
     div, ease_out_quint, img, linear_color_stop, linear_gradient, list, prelude::*, px, relative,
     rgb, rgba, size, uniform_list, Animation, AnimationExt, AnyElement, App, Application, Bounds,
-    ClipboardItem, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, KeyBinding,
-    KeyDownEvent, ListAlignment, ListState, ObjectFit, PathPromptOptions, Point, SharedString, Stateful,
-    TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
+    ClickEvent, ClipboardItem, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle,
+    Focusable, FontWeight, KeyBinding, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    ObjectFit, PathPromptOptions, Pixels, Point, SharedString, Stateful, TitlebarOptions,
+    UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 
 use engine::{Cfg, Control, Envelope, Entry, Item, Job, Msg, Status};
@@ -38,6 +40,80 @@ use settings::{
 };
 use textinput::{InputEvent, TextInput};
 use tools::{Found, Tool};
+
+const COLLAPSE_MS: u64 = 240;
+const SWIPE_MAX: f32 = 96.0;
+const SWIPE_COMMIT: f32 = 56.0;
+const NAV_MS: u64 = 170;
+const FAN_MS: u64 = 220;
+const TOAST_SECS: f32 = 4.2;
+const TOAST_MS: u64 = 220;
+
+struct ThemeWipe {
+    old_light: bool,
+    started: Instant,
+    origin: Point<Pixels>,
+}
+
+struct Toast {
+    msg: String,
+    seq: u64,
+    born: Instant,
+}
+
+pub struct RowDrag {
+    pub ix: usize,
+}
+
+impl Render for RowDrag {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+pub struct DragPreview {
+    pub title: String,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded_xl()
+            .bg(rgb(pal().base))
+            .border_1()
+            .border_color(rgb(pal().accent))
+            .shadow_lg()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(pal().text))
+            .child("⠿")
+            .child(div().max_w(px(260.)).truncate().child(self.title.clone()))
+            .child(div().text_xs().text_color(rgb(pal().overlay)).child("Moving"))
+    }
+}
+
+pub struct RowSwipe {
+    pub ix: usize,
+}
+
+impl Render for RowSwipe {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+pub struct SwipeGhost;
+
+impl Render for SwipeGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size(px(1.))
+    }
+}
 
 // ───────────────────────────── palette ─────────────────────────────
 
@@ -367,6 +443,18 @@ struct Downloader {
     clip_thumb: Option<PathBuf>,
     /// Bumped per preview fetch, so a slow reply about an older clipboard link is dropped.
     clip_gen: u64,
+
+    theme_wipe: Option<ThemeWipe>,
+    toasts: Vec<Toast>,
+    toast_seq: u64,
+    toast_open: bool,
+    hover_nav: Option<usize>,
+    hover_watch: Option<usize>,
+    drag_ix: Option<usize>,
+    drag_over: Option<(usize, bool)>,
+    press: Option<(usize, Point<Pixels>)>,
+    swipe: Option<(usize, f32)>,
+    collapsing: HashMap<String, Instant>,
 }
 
 impl Downloader {
@@ -449,6 +537,17 @@ impl Downloader {
             clip_title: None,
             clip_thumb: None,
             clip_gen: 0,
+            theme_wipe: None,
+            toasts: Vec::new(),
+            toast_seq: 0,
+            toast_open: false,
+            hover_nav: None,
+            hover_watch: None,
+            drag_ix: None,
+            drag_over: None,
+            press: None,
+            swipe: None,
+            collapsing: HashMap::new(),
         }
     }
 
@@ -591,6 +690,22 @@ impl Downloader {
             self.tab_x_target
         };
         moving |= (self.tab_x - self.tab_x_target).abs() > 0.25;
+
+        let before = self.toasts.len();
+        self.toasts.retain(|t| t.born.elapsed().as_secs_f32() < TOAST_SECS);
+        if self.toasts.len() != before {
+            moving = true;
+        }
+        moving |= !self.toasts.is_empty();
+        moving |= motion::any_decoding();
+        if self
+            .theme_wipe
+            .as_ref()
+            .is_some_and(|w| w.started.elapsed().as_secs_f32() >= motion::WIPE_SECS)
+        {
+            self.theme_wipe = None;
+        }
+        moving |= self.theme_wipe.is_some();
 
         if moving {
             window.request_animation_frame();
@@ -974,6 +1089,7 @@ impl Downloader {
         }
         watch::save(&self.watches);
         self.watch_note = "Saved. Checking what's in it now…".into();
+        self.push_toast("Watching playlist", cx);
         // Read it straight away so the row gets a real name and a baseline.
         self.watch_all = false;
         self.check_one(&url, cx);
@@ -1172,6 +1288,7 @@ impl Downloader {
         self.watches.retain(|w| w.url != url);
         watch::save(&self.watches);
         self.watch_note = "Removed. Its songs stay where they are.".into();
+        self.push_toast("Watch removed", cx);
         cx.notify();
     }
 
@@ -1569,14 +1686,143 @@ impl Downloader {
         if self.phase != Phase::Idle || ix >= self.items.len() {
             return;
         }
+        let id = self.items[ix].id.clone();
+        if self.collapsing.contains_key(&id) {
+            return;
+        }
+        let title = self.items[ix].title.clone();
+        self.collapsing.insert(id.clone(), Instant::now());
+        self.push_toast(format!("Removed {title}"), cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(COLLAPSE_MS)).await;
+            let _ = this.update(cx, |this, cx| this.finish_remove(&id, cx));
+        })
+        .detach();
+    }
+
+    fn finish_remove(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.collapsing.remove(id);
+        let Some(ix) = self.items.iter().position(|it| it.id == id) else {
+            cx.notify();
+            return;
+        };
         self.items.remove(ix);
         self.recompute();
         self.status = if self.items.is_empty() {
             "Paste a video or playlist link.".into()
         } else {
-            format!("{} video{} in the queue.", self.items.len(), if self.items.len() == 1 { "" } else { "s" })
+            format!(
+                "{} video{} in the queue.",
+                self.items.len(),
+                if self.items.len() == 1 { "" } else { "s" }
+            )
         };
         cx.notify();
+    }
+
+    fn push_toast(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
+        self.toast_seq += 1;
+        self.toasts.push(Toast {
+            msg: msg.into(),
+            seq: self.toast_seq,
+            born: Instant::now(),
+        });
+        while self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+        cx.notify();
+    }
+
+    fn set_theme_at(&mut self, theme: Theme, origin: Point<Pixels>, cx: &mut Context<Self>) {
+        let old_light = pal().light;
+        self.edit(cx, |s| s.theme = theme);
+        if self.settings.animations && pal().light != old_light {
+            self.theme_wipe = Some(ThemeWipe {
+                old_light,
+                started: Instant::now(),
+                origin,
+            });
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(600)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.theme_wipe = None;
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
+        }
+    }
+
+    fn begin_drag(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.swipe.is_none() {
+            self.drag_ix = Some(ix);
+            self.drag_over = None;
+            cx.notify();
+        }
+    }
+
+    fn drag_over_row(&mut self, target: usize, after: bool, cx: &mut Context<Self>) {
+        let next = (target, after);
+        if self.drag_ix.is_some() && self.drag_ix != Some(target) && self.drag_over != Some(next) {
+            self.drag_over = Some(next);
+            cx.notify();
+        }
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag_ix.is_some() || self.drag_over.is_some() {
+            self.drag_ix = None;
+            self.drag_over = None;
+            cx.notify();
+        }
+    }
+
+    fn reorder_item(&mut self, from: usize, target: usize, after: bool, cx: &mut Context<Self>) {
+        if from >= self.items.len() || target >= self.items.len() || from == target {
+            return;
+        }
+        let it = self.items.remove(from);
+        let mut to = if from < target { target - 1 } else { target };
+        if after {
+            to += 1;
+        }
+        let to = to.min(self.items.len());
+        self.items.insert(to, it);
+        self.recompute();
+        cx.notify();
+    }
+
+    fn begin_swipe(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.drag_ix.is_none() && self.swipe.is_none() {
+            self.swipe = Some((ix, 0.0));
+            cx.notify();
+        }
+    }
+
+    fn swipe_row(&mut self, ix: usize, x: Pixels, cx: &mut Context<Self>) {
+        let Some((press_ix, start)) = self.press else { return };
+        if press_ix != ix || self.phase != Phase::Idle {
+            return;
+        }
+        let dx = x - start.x;
+        let offset = (-f32::from(dx)).clamp(0.0, SWIPE_MAX);
+        let next = if offset > 3.0 { Some((ix, offset)) } else { None };
+        if self.swipe != next {
+            self.swipe = next;
+            cx.notify();
+        }
+    }
+
+    fn end_swipe(&mut self, cx: &mut Context<Self>) {
+        self.press = None;
+        if let Some((ix, offset)) = self.swipe.take() {
+            cx.notify();
+            if offset >= SWIPE_COMMIT {
+                self.remove_item(ix, cx);
+            }
+        }
     }
 
     fn item_entry(&self, ix: usize) -> Option<Entry> {
@@ -1597,6 +1843,7 @@ impl Downloader {
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(diagnostics(&self.tools, &self.settings)));
         self.status = format!("Diagnostics copied (log: {}).", logfile::path().display());
+        self.push_toast("Diagnostics copied", cx);
         cx.notify();
     }
 
@@ -1851,10 +2098,12 @@ impl Downloader {
 
     fn reset_archive(&mut self, cx: &mut Context<Self>) {
         let path = tools::data_dir().join("archive.txt");
-        self.status = match fs::remove_file(&path) {
-            Ok(()) => "Download archive cleared: everything can be downloaded again.".into(),
-            Err(_) => "The download archive is already empty.".into(),
+        let msg = match fs::remove_file(&path) {
+            Ok(()) => "Download archive cleared: everything can be downloaded again.".to_string(),
+            Err(_) => "The download archive is already empty.".to_string(),
         };
+        self.status = msg.clone();
+        self.push_toast(msg, cx);
         cx.notify();
     }
 
@@ -1907,6 +2156,7 @@ impl Downloader {
         history::clear();
         self.history.clear();
         self.clear_armed = false;
+        self.push_toast("History cleared", cx);
         cx.notify();
     }
 
@@ -1922,6 +2172,7 @@ impl Downloader {
         self.settings = Settings::default();
         set_palette(&self.settings);
         self.saver.submit(self.settings.clone());
+        self.push_toast("Settings restored", cx);
         cx.notify();
     }
 
@@ -2289,6 +2540,31 @@ fn accent_chip(id: (&'static str, usize), a: Accent, active: bool) -> Stateful<D
                 .map(|(_, name)| name.to_string())
                 .unwrap_or_default(),
         )
+}
+
+fn fan_chip(el: Stateful<Div>, wi: usize, k: usize, open: bool) -> AnyElement {
+    let rest = -(k as f32) * 20.0;
+    if !anim::motion() {
+        return div().relative().child(el).into_any_element();
+    }
+    if open {
+        div()
+            .relative()
+            .child(el)
+            .with_animation(
+                SharedString::from(format!("fan-{wi}-{k}")),
+                Animation::new(Duration::from_millis(FAN_MS)).with_easing(motion::ease_out_cubic),
+                move |d, t| d.left(px(rest * (1.0 - t))).opacity(0.55 + 0.45 * t),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .relative()
+            .left(px(rest))
+            .opacity(0.55)
+            .child(el)
+            .into_any_element()
+    }
 }
 
 fn card() -> Div {
@@ -3082,11 +3358,12 @@ impl Downloader {
         const PAGES: [&str; 5] = ["Download", "Content", "Behaviour", "Appearance", "Data"];
         let page = self.settings_page.min(PAGES.len() - 1);
 
-        let nav: Vec<Stateful<Div>> = PAGES
+        let nav: Vec<AnyElement> = PAGES
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                div()
+                let dimmed = self.hover_nav.is_some_and(|h| h != i);
+                let el = div()
                     .id(("snav", i))
                     .px_3()
                     .py_2()
@@ -3099,13 +3376,49 @@ impl Downloader {
                     .when(page != i, |d| {
                         d.hover(|s| s.bg(rgb(pal().surface0)).text_color(rgb(pal().text)))
                     })
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        let next = if *hovered {
+                            Some(i)
+                        } else if this.hover_nav == Some(i) {
+                            None
+                        } else {
+                            this.hover_nav
+                        };
+                        if this.hover_nav != next {
+                            this.hover_nav = next;
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings_page = i;
                         // A half-pressed destructive chip should not follow you to another page.
                         this.defaults_armed = false;
                         cx.notify();
                     }))
-                    .child(name.to_string())
+                    .child(name.to_string());
+                if !anim::motion() {
+                    return el.into_any_element();
+                }
+                if dimmed {
+                    el.with_animation(
+                        SharedString::from(format!("nav-{i}-dim")),
+                        Animation::new(Duration::from_millis(NAV_MS))
+                            .with_easing(motion::ease_out_cubic),
+                        |d, t| d.opacity(1.0 - 0.45 * t).relative().top(px(2.0 * t)),
+                    )
+                    .into_any_element()
+                } else {
+                    div()
+                        .relative()
+                        .child(el)
+                        .with_animation(
+                            SharedString::from(format!("nav-{i}-lit-{}", page == i)),
+                            Animation::new(Duration::from_millis(NAV_MS))
+                                .with_easing(motion::ease_out_cubic),
+                            |d, t| d.top(px(2.0 * (1.0 - t))),
+                        )
+                        .into_any_element()
+                }
             })
             .collect();
 
@@ -3270,7 +3583,21 @@ impl Downloader {
                     .on_click(cx.listener(move |this, _, _, cx| this.edit(cx, |s| s.accent = a)))
             })
             .collect();
-        let theme = self.opt(cx, "theme", &Theme::ALL, st.theme, |s, v| s.theme = v);
+        let theme: Vec<Stateful<Div>> = Theme::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &(value, label))| {
+                chip(("theme", i), label, st.theme == value).on_click(cx.listener(
+                    move |this, ev: &ClickEvent, _, cx| {
+                        let origin = match ev {
+                            ClickEvent::Mouse(m) => m.down.position,
+                            ClickEvent::Keyboard(_) => Point { x: px(400.), y: px(80.) },
+                        };
+                        this.set_theme_at(value, origin, cx);
+                    },
+                ))
+            })
+            .collect();
         let density = self.opt(cx, "dens", &Density::ALL, st.density, |s, v| s.density = v);
         let subs = self.toggle(cx, "subs", st.subtitles, |s, v| s.subtitles = v);
         let sub_lang = self.opt(cx, "slang", &SubLang::ALL, st.sub_langs, |s, v| s.sub_langs = v);
@@ -3471,8 +3798,15 @@ impl Downloader {
                 .py_3()
                 .child(
                     div()
+                        .flex()
+                        .items_center()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{} of {} selected", sel, self.items.len())),
+                        .child(motion::odometer(
+                            "review-sel",
+                            &format!("{} of {} selected", sel, self.items.len()),
+                            14.0,
+                            rgb(pal().text),
+                        )),
                 )
                 .child(
                     div()
@@ -3494,6 +3828,11 @@ impl Downloader {
         let retry_count = stats.failed + stats.cancelled;
         let finished = !running && stats.total > 0 && stats.done == stats.total;
         let idle = self.phase == Phase::Idle;
+        let head = if stats.total == 1 {
+            "Downloaded".to_string()
+        } else {
+            format!("All {} downloaded", stats.total)
+        };
         if finished && idle {
             let done_card = card()
                 .flex()
@@ -3520,18 +3859,21 @@ impl Downloader {
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(on_accent()))
                                 .bg(sheen!(pal().green))
-                                .child("✓"),
+                                .when(anim::motion(), |d| {
+                                    d.child(motion::drawn_check(
+                                        &format!("sum-chk-{}", self.finished_ms.unwrap_or(0)),
+                                        22.0,
+                                        rgb(on_accent()),
+                                    ))
+                                })
+                                .when(!anim::motion(), |d| d.child("✓")),
                         )
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .child(div().text_lg().font_weight(FontWeight::BOLD).child(
-                                    if stats.total == 1 {
-                                        "Downloaded".to_string()
-                                    } else {
-                                        format!("All {} downloaded", stats.total)
-                                    },
+                                    motion::decode("sum-head", &head),
                                 ))
                                 .child(
                                     div()
@@ -3586,7 +3928,12 @@ impl Downloader {
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(format!("{} of {} done", stats.done, stats.total)),
+                                    .child(motion::odometer(
+                                        "sum-count",
+                                        &format!("{} of {} done", stats.done, stats.total),
+                                        14.0,
+                                        rgb(pal().text),
+                                    )),
                             )
                             .when(stats.failed > 0, |d| {
                                 d.child(
@@ -3609,7 +3956,12 @@ impl Downloader {
                                     .text_2xl()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(if finished { pal().green } else { pal().accent }))
-                                    .child(format!("{:.0}%", self.overall_shown * 100.0)),
+                                    .child(motion::odometer(
+                                        "sum-pct",
+                                        &format!("{:.0}%", self.overall_shown * 100.0),
+                                        24.0,
+                                        rgb(if finished { pal().green } else { pal().accent }),
+                                    )),
                             )
                             .when(retry_count > 0 && idle, |d| {
                                 d.child(
@@ -3654,7 +4006,9 @@ impl Downloader {
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let it = &self.items[ix];
         let review = self.phase == Phase::Review;
+        let idle = self.phase == Phase::Idle;
         let dim = !it.selected && !review;
+        let weak = cx.entity().downgrade();
 
         let (glyph, glyph_col) = match &it.status {
             Status::Queued => ("·", pal().overlay),
@@ -3701,6 +4055,12 @@ impl Downloader {
             }
         };
 
+        let badge_child: AnyElement = if matches!(it.status, Status::Done) && anim::motion() {
+            motion::drawn_check(&format!("row-chk-{}", it.id), 14.0, rgb(pal().green))
+        } else {
+            glyph.to_string().into_any_element()
+        };
+
         let lead: AnyElement = if review {
             checkbox(it.selected).into_any_element()
         } else {
@@ -3716,7 +4076,7 @@ impl Downloader {
                 .text_xs()
                 .text_color(rgb(glyph_col))
                 .bg(rgba((glyph_col << 8) | 0x22))
-                .child(glyph);
+                .child(badge_child);
             // A ring that grows out of the badge and fades, once per completion. Keyed by the
             // video id *and* the moment it finished, so a repaint cannot replay it and a second
             // run of the same video still gets its own.
@@ -3786,9 +4146,22 @@ impl Downloader {
         };
         // Video-site style: the duration sits in a dark corner badge on the picture.
         let thumb: AnyElement = div()
+            .id(("thumb", ix))
             .relative()
             .flex_none()
             .child(thumb)
+            .when(idle && !review, |d| {
+                d.cursor_grab().on_drag(RowDrag { ix }, {
+                    let weak = weak.clone();
+                    let title = it.title.clone();
+                    move |_, _, _, cx| {
+                        let _ = weak.update(cx, |this, cx| this.begin_drag(ix, cx));
+                        cx.new(|_| DragPreview {
+                            title: title.clone(),
+                        })
+                    }
+                })
+            })
             .when(comfy && !it.duration.is_empty(), |d| {
                 d.child(
                     div()
@@ -3902,21 +4275,148 @@ impl Downloader {
                             move |this, _, _, cx| this.remove_item(ix, cx),
                         ))),
                 )
-            });
+            })
+            .when(idle && !review, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, _| {
+                        this.press = Some((ix, ev.position));
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        if this.swipe.is_some() {
+                            this.end_swipe(cx);
+                        } else {
+                            this.press = None;
+                        }
+                    }),
+                )
+                .on_drag(RowSwipe { ix }, {
+                    let weak = weak.clone();
+                    move |_, _, _, cx| {
+                        let _ = weak.update(cx, |this, cx| this.begin_swipe(ix, cx));
+                        cx.new(|_| SwipeGhost)
+                    }
+                })
+                .on_drag_move::<RowSwipe>(cx.listener(
+                    move |this, ev: &DragMoveEvent<RowSwipe>, _, cx| {
+                        let dragged = ev.drag(cx).ix;
+                        this.swipe_row(dragged, ev.event.position.x, cx);
+                    },
+                ))
+            })
+            .on_drag_move::<RowDrag>(cx.listener(
+                move |this, ev: &DragMoveEvent<RowDrag>, _, cx| {
+                    let after = f32::from(ev.event.position.y)
+                        > f32::from(ev.bounds.origin.y) + f32::from(ev.bounds.size.height) / 2.0;
+                    this.drag_over_row(ix, after, cx);
+                },
+            ))
+            .on_drop(cx.listener(move |this, dragged: &RowDrag, _, cx| {
+                let over = this.drag_over;
+                this.end_drag(cx);
+                if let Some((target, after)) = over {
+                    this.reorder_item(dragged.ix, target, after, cx);
+                }
+            }));
 
-        let row = div().h(px(rh)).w_full().px_2().py_0p5().child(tile);
+        let swipe_off = match self.swipe {
+            Some((six, off)) if six == ix => off,
+            _ => 0.0,
+        };
+        let tile_el: AnyElement = if swipe_off > 0.0 {
+            let wide = (swipe_off >= SWIPE_COMMIT) as u8 as u32;
+            div()
+                .relative()
+                .overflow_hidden()
+                .rounded_xl()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .px_4()
+                        .bg(rgba((pal().red << 8) | (0x33 + 0x33 * wide)))
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(pal().text))
+                        .child(if wide == 1 { "Remove" } else { "←" }),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .left(px(-swipe_off))
+                        .rounded_xl()
+                        .bg(rgb(pal().base))
+                        .child(tile),
+                )
+                .into_any_element()
+        } else {
+            tile.into_any_element()
+        };
+
+        let collapsing = self.collapsing.contains_key(&it.id);
+        let gap_before = matches!(self.drag_over, Some((t, false)) if t == ix);
+        let gap_after = matches!(self.drag_over, Some((t, true)) if t == ix);
+        let mut row = div()
+            .relative()
+            .h(px(rh))
+            .w_full()
+            .px_2()
+            .py_0p5()
+            .child(tile_el);
+        if gap_before {
+            row = row.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_3()
+                    .right_3()
+                    .h(px(2.5))
+                    .rounded_full()
+                    .bg(rgb(pal().accent)),
+            );
+        }
+        if gap_after {
+            row = row.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_3()
+                    .right_3()
+                    .h(px(2.5))
+                    .rounded_full()
+                    .bg(rgb(pal().accent)),
+            );
+        }
 
         // Rows cascade in rather than appearing as one block: each waits `(ix % 8) * 40ms`.
         // Rows further down the list replay the moment they scroll into view, which is exactly
         // where an entrance should happen anyway.
-        anim::fade_after(
-            row,
-            ("row-in", ix),
-            self.settings.animations,
-            anim::STAGGER * (ix % anim::STAGGER_WRAP) as u32,
-            1.0,
-            anim::SLIDE_PX,
-        )
+        if collapsing {
+            row.with_animation(
+                SharedString::from(format!("fold-{}", it.id)),
+                Animation::new(Duration::from_millis(COLLAPSE_MS))
+                    .with_easing(motion::ease_in_out_cubic),
+                move |el, t| el.h(px(rh * (1.0 - t))).opacity(1.0 - t),
+            )
+            .into_any_element()
+        } else {
+            anim::fade_after(
+                row,
+                ("row-in", ix),
+                self.settings.animations,
+                anim::STAGGER * (ix % anim::STAGGER_WRAP) as u32,
+                1.0,
+                anim::SLIDE_PX,
+            )
+        }
     }
 
     fn queue_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -4187,7 +4687,7 @@ impl Downloader {
                 .into_iter()
                 .any(|u| u.contains("list=") || u.contains("/playlist"))
         };
-        let rows: Vec<Stateful<Div>> = self
+        let rows: Vec<AnyElement> = self
             .watches
             .iter()
             .enumerate()
@@ -4212,6 +4712,7 @@ impl Downloader {
                     .map(|d| dir_name(&d))
                     .unwrap_or_else(|| "download folder".to_string());
                 let badge_col = if paused { pal().overlay } else { pal().accent };
+                let open = self.hover_watch == Some(wi);
                 div()
                     .id(("w-row", wi))
                     .flex()
@@ -4270,27 +4771,36 @@ impl Downloader {
                                     )),
                             ),
                     )
-                    .child(
+                    .child(fan_chip(
                         chip(("w-dir-row", w.url.len()), "↗", false).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.pick_watch_folder(url_for_dir.clone(), cx)
                             }),
                         ),
-                    )
-                    .child(
+                        wi,
+                        0,
+                        open,
+                    ))
+                    .child(fan_chip(
                         chip(("w-now", w.url.len()), "↻", false).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.watch_all = false;
                                 this.check_one(&url_for_now, cx)
                             }),
                         ),
-                    )
-                    .child(
+                        wi,
+                        1,
+                        open,
+                    ))
+                    .child(fan_chip(
                         chip(("w-get", w.url.len()), "⇩", false).on_click(cx.listener(
                             move |this, _, _, cx| this.watch_get_all(&url_for_get, cx),
                         )),
-                    )
-                    .child(
+                        wi,
+                        2,
+                        open,
+                    ))
+                    .child(fan_chip(
                         chip(
                             ("w-pause", w.url.len()),
                             if paused { "▶" } else { "‖" },
@@ -4299,14 +4809,34 @@ impl Downloader {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.watch_pause(&url_for_pause, cx)
                         })),
-                    )
-                    .child(
+                        wi,
+                        3,
+                        open,
+                    ))
+                    .child(fan_chip(
                         chip(("w-rm", w.url.len()), "✕", false)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.watch_remove(&url_for_remove, cx)
                             })),
-                    )
+                        wi,
+                        4,
+                        open,
+                    ))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        let next = if *hovered {
+                            Some(wi)
+                        } else if this.hover_watch == Some(wi) {
+                            None
+                        } else {
+                            this.hover_watch
+                        };
+                        if this.hover_watch != next {
+                            this.hover_watch = next;
+                            cx.notify();
+                        }
+                    }))
                     .when(busy, |d| d.opacity(0.6))
+                    .into_any_element()
             })
             .collect();
 
@@ -4646,8 +5176,8 @@ impl Downloader {
 
 // ───────────────────────────── render ─────────────────────────────
 
-impl Render for Downloader {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Downloader {
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.step_animations(window);
         self.note_bounds(window);
         self.window_active = window.is_window_active();
@@ -4712,13 +5242,15 @@ impl Render for Downloader {
             .child(self.header(cx));
 
         if self.needs_setup() {
-            return root.child(anim::fade(
-                self.setup_card(cx),
-                "setup-in",
-                on,
-                1.0,
-                anim::SLIDE_PX,
-            ));
+            return root
+                .child(anim::fade(
+                    self.setup_card(cx),
+                    "setup-in",
+                    on,
+                    1.0,
+                    anim::SLIDE_PX,
+                ))
+                .into_any_element();
         }
 
         // The keyboard sheet takes the tab's place rather than floating over it: no z-order to
@@ -4726,37 +5258,43 @@ impl Render for Downloader {
         // branches — after them it never renders on anything but Downloads, and the root is a
         // full-height column, so a card appended at the end lands below the fold.
         if self.shortcuts {
-            return root.child(self.shortcuts_card(cx));
+            return root.child(self.shortcuts_card(cx)).into_any_element();
         }
 
         if self.tab == Tab::History {
-            return root.child(anim::fade(
-                self.history_view(cx),
-                "history-in",
-                on,
-                1.0,
-                anim::SLIDE_PX,
-            ));
+            return root
+                .child(anim::fade(
+                    self.history_view(cx),
+                    "history-in",
+                    on,
+                    1.0,
+                    anim::SLIDE_PX,
+                ))
+                .into_any_element();
         }
 
         if self.tab == Tab::Watching {
-            return root.child(anim::fade(
-                self.watching_view(cx),
-                "watching-in",
-                on,
-                1.0,
-                anim::SLIDE_PX,
-            ));
+            return root
+                .child(anim::fade(
+                    self.watching_view(cx),
+                    "watching-in",
+                    on,
+                    1.0,
+                    anim::SLIDE_PX,
+                ))
+                .into_any_element();
         }
 
         if self.tab == Tab::Settings {
-            return root.child(anim::fade(
-                self.settings_view(cx),
-                "settings-in",
-                on,
-                1.0,
-                anim::SLIDE_PX,
-            ));
+            return root
+                .child(anim::fade(
+                    self.settings_view(cx),
+                    "settings-in",
+                    on,
+                    1.0,
+                    anim::SLIDE_PX,
+                ))
+                .into_any_element();
         }
 
         if let Some(urls) = self.clip_offer.clone() {
@@ -4825,6 +5363,84 @@ impl Render for Downloader {
                 })
                 .child(self.status.clone()),
         )
+        .into_any_element()
+    }
+
+
+    fn toast_pile(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.toasts.is_empty() {
+            return None;
+        }
+        let total = self.toasts.len();
+        let open = self.toast_open;
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (idx, t) in self.toasts.iter().enumerate() {
+            let i = total - 1 - idx;
+            let from_y = 6.0 * i as f32;
+            let to_y = 46.0 * i as f32;
+            let card = div()
+                .id(SharedString::from(format!("toast-{}", t.seq)))
+                .absolute()
+                .right_0()
+                .w(px(320.))
+                .px_3()
+                .py_2()
+                .rounded_xl()
+                .bg(rgb(pal().base))
+                .border_1()
+                .border_color(rgb(pal().accent))
+                .shadow_lg()
+                .text_sm()
+                .text_color(rgb(pal().text))
+                .truncate()
+                .opacity(if open { 1.0 } else { 1.0 - 0.18 * i as f32 })
+                .child(t.msg.clone());
+            let el = if anim::motion() {
+                card.with_animation(
+                    SharedString::from(format!("toast-{}-{}-{}", t.seq, i, open)),
+                    Animation::new(Duration::from_millis(TOAST_MS)).with_easing(motion::ease_out_cubic),
+                    move |el, d| el.bottom(px(from_y + (to_y - from_y) * d)),
+                )
+                .into_any_element()
+            } else {
+                card.bottom(px(to_y)).into_any_element()
+            };
+            items.push(el);
+        }
+        Some(
+            div()
+                .id("toasts")
+                .absolute()
+                .bottom(px(18.))
+                .right(px(18.))
+                .w(px(320.))
+                .h(px(150.))
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if this.toast_open != *hovered {
+                        this.toast_open = *hovered;
+                        cx.notify();
+                    }
+                }))
+                .children(items)
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for Downloader {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self.render_body(window, cx);
+        let wipe = self
+            .theme_wipe
+            .as_ref()
+            .map(|w| motion::wipe_overlay(w.old_light, w.started, w.origin));
+        let toasts = self.toast_pile(cx);
+        div()
+            .relative()
+            .size_full()
+            .child(body)
+            .when_some(wipe, |d, w| d.child(w))
+            .when_some(toasts, |d, t| d.child(t))
     }
 }
 
