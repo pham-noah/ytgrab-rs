@@ -26,12 +26,62 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, ease_out_quint, img, linear_color_stop, linear_gradient, list, prelude::*, px, relative,
-    rgb, rgba, size, uniform_list, Animation, AnimationExt, AnyElement, App, Application, Bounds,
+    rgb, rgba, size, svg, uniform_list, Animation, AnimationExt, AnyElement, App, Application,
+    AssetSource, Bounds,
     ClickEvent, ClipboardItem, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle,
     Focusable, FontWeight, KeyBinding, KeyDownEvent, ListAlignment, ListState, MouseButton,
     ObjectFit, PathPromptOptions, Pixels, Point, SharedString, Stateful, TitlebarOptions,
     UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
+
+static ICON_BYTES: &[(&str, &[u8])] = &[
+    ("icons/check.svg", include_bytes!("../assets/icons/check.svg")),
+    ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
+    ("icons/download.svg", include_bytes!("../assets/icons/download.svg")),
+    ("icons/rotate-ccw.svg", include_bytes!("../assets/icons/rotate-ccw.svg")),
+    ("icons/refresh-cw.svg", include_bytes!("../assets/icons/refresh-cw.svg")),
+    ("icons/clipboard-paste.svg", include_bytes!("../assets/icons/clipboard-paste.svg")),
+    (
+        "icons/square-arrow-out-up-right.svg",
+        include_bytes!("../assets/icons/square-arrow-out-up-right.svg"),
+    ),
+    ("icons/pause.svg", include_bytes!("../assets/icons/pause.svg")),
+    ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
+    ("icons/search.svg", include_bytes!("../assets/icons/search.svg")),
+    ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
+    ("icons/clock.svg", include_bytes!("../assets/icons/clock.svg")),
+    ("icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
+    ("icons/grip-vertical.svg", include_bytes!("../assets/icons/grip-vertical.svg")),
+    ("icons/folder-open.svg", include_bytes!("../assets/icons/folder-open.svg")),
+    ("icons/ellipsis.svg", include_bytes!("../assets/icons/ellipsis.svg")),
+    ("icons/equal.svg", include_bytes!("../assets/icons/equal.svg")),
+    ("icons/minus.svg", include_bytes!("../assets/icons/minus.svg")),
+    ("icons/arrow-left.svg", include_bytes!("../assets/icons/arrow-left.svg")),
+    ("icons/arrow-down.svg", include_bytes!("../assets/icons/arrow-down.svg")),
+    ("icons/arrow-up.svg", include_bytes!("../assets/icons/arrow-up.svg")),
+    ("icons/triangle-alert.svg", include_bytes!("../assets/icons/triangle-alert.svg")),
+    ("icons/keyboard.svg", include_bytes!("../assets/icons/keyboard.svg")),
+    ("icons/file-text.svg", include_bytes!("../assets/icons/file-text.svg")),
+    ("icons/zap.svg", include_bytes!("../assets/icons/zap.svg")),
+    ("icons/database.svg", include_bytes!("../assets/icons/database.svg")),
+    ("icons/palette.svg", include_bytes!("../assets/icons/palette.svg")),
+];
+
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        Ok(ICON_BYTES.iter().find(|(p, _)| *p == path).map(|(_, b)| std::borrow::Cow::Borrowed(*b)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ICON_BYTES
+            .iter()
+            .filter(|(p, _)| p.starts_with(path))
+            .map(|(p, _)| SharedString::from(*p))
+            .collect())
+    }
+}
 
 use engine::{Cfg, Control, Envelope, Entry, Item, Job, Msg, Status};
 use settings::{
@@ -91,7 +141,7 @@ impl Render for DragPreview {
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(pal().text))
-            .child("⠿")
+            .child(icon("icons/grip-vertical.svg", 14.0, pal().accent))
             .child(div().max_w(px(260.)).truncate().child(self.title.clone()))
             .child(div().text_xs().text_color(rgb(pal().overlay)).child("Moving"))
     }
@@ -943,9 +993,9 @@ impl Downloader {
         let text = links.join("\n");
         self.set_input(&text, cx);
         self.status = if links.len() == 1 {
-            "Link dropped — press Enter or ⬇ to download it.".to_string()
+            "Link dropped — press Enter or the download button to start.".to_string()
         } else {
-            format!("{} links dropped — press Enter or ⬇ to queue them.", links.len())
+            format!("{} links dropped — press Enter or the download button to queue them.", links.len())
         };
         if self.settings.auto_start && self.phase == Phase::Idle {
             self.start(cx);
@@ -989,7 +1039,7 @@ impl Downloader {
                     )
                     .child(div().flex_1())
                     .child(
-                        chip(("shortcuts-close", 0), "✕", false).on_click(
+                        icon_chip(("shortcuts-close", 0), "icons/x.svg", false).on_click(
                             cx.listener(|this, _, _, cx| this.toggle_shortcuts(cx)),
                         ),
                     ),
@@ -2334,7 +2384,7 @@ fn status_pill(key: String, text: String, col: u32) -> AnyElement {
 
 /// A centred empty state: an accent badge, a title and a few quiet lines. `pulsing` breathes the
 /// badge (used while fetching); pass `settings.animations && fetching`.
-fn empty_state(glyph: &str, title: &str, lines: &[&str], pulsing: bool) -> Div {
+fn empty_state(icon_path: &'static str, title: &str, lines: &[&str], pulsing: bool) -> Div {
     let badge = div()
         .w(px(72.))
         .h(px(72.))
@@ -2343,12 +2393,10 @@ fn empty_state(glyph: &str, title: &str, lines: &[&str], pulsing: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_3xl()
-        .text_color(rgb(pal().accent))
         .bg(rgba(accent_alpha(0x1f)))
         .border_1()
         .border_color(rgba(accent_alpha(0x55)))
-        .child(glyph.to_string());
+        .child(icon(icon_path, 30.0, pal().accent));
     div()
         .size_full()
         .flex()
@@ -2516,6 +2564,70 @@ fn section(title: &str, rows: Vec<Div>) -> Div {
         )))
 }
 
+pub fn icon(path: &'static str, size_px: f32, color: u32) -> gpui::Svg {
+    svg().path(path).size(px(size_px)).flex_none().text_color(rgb(color))
+}
+
+fn chip_with_icon(
+    id: (&'static str, usize),
+    label: &str,
+    icon_path: &'static str,
+    active: bool,
+) -> Stateful<Div> {
+    let icon_color = if active { pal().accent } else { pal().overlay };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+        .cursor_pointer()
+        .border_1()
+        .border_color(if active { rgba(accent_alpha(0xb0)) } else { rgba(line_c()) })
+        .bg(if active { rgba(accent_alpha(0x2e)) } else { rgba(wash_c()) })
+        .text_color(if active { rgb(pal().accent) } else { rgb(pal().subtext) })
+        .hover(|s| {
+            if active {
+                s.bg(rgba(accent_alpha(0x3d)))
+            } else {
+                s.bg(rgba(wash_hi_c())).text_color(rgb(pal().text))
+            }
+        })
+        .active(|s| s.bg(rgba(accent_alpha(0x4d))))
+        .child(icon(icon_path, 13.0, icon_color))
+        .child(label.to_string())
+}
+
+fn icon_chip(id: (&'static str, usize), path: &'static str, active: bool) -> Stateful<Div> {
+    let icon_color = if active { pal().accent } else { pal().overlay };
+    div()
+        .id(id)
+        .w(px(28.))
+        .h(px(26.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .border_1()
+        .border_color(if active { rgba(accent_alpha(0xb0)) } else { rgba(line_c()) })
+        .bg(if active { rgba(accent_alpha(0x2e)) } else { rgba(wash_c()) })
+        .hover(|s| {
+            if active {
+                s.bg(rgba(accent_alpha(0x3d)))
+            } else {
+                s.bg(rgba(wash_hi_c()))
+            }
+        })
+        .active(|s| s.bg(rgba(accent_alpha(0x4d))))
+        .child(icon(path, 14.0, icon_color))
+}
+
 fn chip(id: (&'static str, usize), label: &str, active: bool) -> Stateful<Div> {
     div()
         .id(id)
@@ -2624,12 +2736,10 @@ fn checkbox(on: bool) -> Div {
         .border_1()
         .border_color(if on { rgb(pal().accent) } else { rgba(line_c()) })
         .bg(if on { rgb(pal().accent) } else { rgba(wash_c()) })
-        .text_color(rgb(on_accent()))
-        .text_xs()
         .flex()
         .items_center()
         .justify_center()
-        .child(if on { "✓" } else { "" })
+        .when(on, |d| d.child(icon("icons/check.svg", 12.0, on_accent())))
 }
 
 /// The picture in a queue row, by density. One source for both the image and the row it sits in,
@@ -2730,7 +2840,7 @@ fn fmt_left(secs: u64) -> Option<String> {
 /// Width of one tab slot in the header. Fixed, because the sliding indicator behind them is
 /// positioned as `index * TAB_W` — a strip that sized itself to its labels would need measurement
 /// on every repaint just to know where to draw a pill.
-const TAB_W: f32 = 96.0;
+const TAB_W: f32 = 124.0;
 
 const GROUP_H: f32 = 34.0;
 
@@ -3019,6 +3129,12 @@ impl Downloader {
             },
             "Settings".to_string(),
         ];
+        const TAB_ICONS: [&str; 4] = [
+            "icons/download.svg",
+            "icons/clock.svg",
+            "icons/refresh-cw.svg",
+            "icons/settings.svg",
+        ];
         let tabs = [Tab::Downloads, Tab::History, Tab::Watching, Tab::Settings];
         let active = self.tab;
         div()
@@ -3038,6 +3154,7 @@ impl Downloader {
             )
             .children(labels.iter().zip(tabs).enumerate().map(|(i, (label, tab))| {
                 let is_active = tab == active;
+                let icon_col = if is_active { on_accent() } else { pal().overlay };
                 div()
                     .id(("slot", i))
                     .w(px(TAB_W))
@@ -3045,12 +3162,14 @@ impl Downloader {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .gap_1p5()
                     .truncate()
                     .cursor_pointer()
                     .text_sm()
                     .font_weight(if is_active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                     .text_color(if is_active { rgb(on_accent()) } else { rgb(pal().subtext) })
                     .when(!is_active, |d| d.hover(|s| s.text_color(rgb(pal().text))))
+                    .child(icon(TAB_ICONS[i], 14.0, icon_col))
                     .child(label.clone())
                     .on_click(cx.listener(move |this, _, window, cx| this.set_tab(tab, window, cx)))
             }))
@@ -3096,7 +3215,7 @@ impl Downloader {
                         .children(self.newer.clone().map(|v| {
                             // The chip is the whole feature: it says a newer build exists and
                             // where to get it. Swapping the exe needs a signed chain, not a chip.
-                            chip(("app-update", 0), &format!("↑ ytgrab {v}"), true).on_click(
+                            chip_with_icon(("app-update", 0), &format!("ytgrab {v}"), "icons/arrow-up.svg", true).on_click(
                                 cx.listener(move |_, _, _, _| util::open_url(&update::url(&v))),
                             )
                         }))
@@ -3105,12 +3224,12 @@ impl Downloader {
                                 Some(v) => format!("Update yt-dlp → {v}"),
                                 None => "Update yt-dlp".to_string(),
                             };
-                            d.child(chip(("update", 0), &label, self.outdated.is_some()).on_click(
+                            d.child(chip_with_icon(("update", 0), &label, "icons/arrow-down.svg", self.outdated.is_some()).on_click(
                                 cx.listener(|this, _, _, cx| this.run_update(cx)),
                             ))
                         })
                         .child(
-                            chip(("shortcuts", 0), "?", self.shortcuts).on_click(
+                            icon_chip(("shortcuts", 0), "icons/keyboard.svg", self.shortcuts).on_click(
                                 cx.listener(|this, _, _, cx| this.toggle_shortcuts(cx)),
                             ),
                         ),
@@ -3136,9 +3255,9 @@ impl Downloader {
         let rows = Tool::ALL.into_iter().map(|t| {
             let found = self.tools.get(t);
             let (glyph, col) = match (found.is_some(), t.required()) {
-                (true, _) => ("✓", pal().green),
-                (false, true) => ("✕", pal().red),
-                (false, false) => ("!", pal().yellow),
+                (true, _) => ("icons/check.svg", pal().green),
+                (false, true) => ("icons/x.svg", pal().red),
+                (false, false) => ("icons/triangle-alert.svg", pal().yellow),
             };
             let where_ = match found {
                 Some(p) if p.starts_with(tools::bin_dir()) => "managed by ytgrab".to_string(),
@@ -3151,7 +3270,7 @@ impl Downloader {
                 .items_center()
                 .gap_3()
                 .py_2()
-                .child(div().w(px(18.)).text_color(rgb(col)).child(glyph))
+                .child(div().w(px(18.)).flex().items_center().justify_center().child(icon(glyph, 15.0, col)))
                 .child(
                     div()
                         .flex_1()
@@ -3265,13 +3384,13 @@ impl Downloader {
                     .child(div().truncate().text_xs().text_color(rgb(pal().overlay)).child(first)),
             )
             .child(
-                primary_button("offer-go", "⬇".into(), pal().accent)
+                primary_button("offer-go", "Download".into(), pal().accent)
                     .px_4()
                     .py_1()
                     .text_base()
                     .on_click(cx.listener(|this, _, _, cx| this.accept_offer(cx))),
             )
-            .child(chip(("offer-no", 0), "✕", false).on_click(cx.listener(
+            .child(icon_chip(("offer-no", 0), "icons/x.svg", false).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.clip_offer = None;
                     this.clip_title = None;
@@ -3286,10 +3405,14 @@ impl Downloader {
         let focused = self.input.read(cx).focus_handle.is_focused(window);
         let links = util::split_urls(self.input.read(cx).text()).len();
 
-        let (label, color) = match self.phase {
-            Phase::Idle => ("⬇".to_string(), pal().accent),
-            Phase::Review => (format!("⬇ {}", self.selected_count()), pal().accent),
-            Phase::Fetching | Phase::Running => ("✕".to_string(), pal().red),
+        let (icon_path, label, color) = match self.phase {
+            Phase::Idle => ("icons/download.svg", String::new(), pal().accent),
+            Phase::Review => (
+                "icons/download.svg",
+                self.selected_count().to_string(),
+                pal().accent,
+            ),
+            Phase::Fetching | Phase::Running => ("icons/x.svg", String::new(), pal().red),
         };
 
         card()
@@ -3356,7 +3479,7 @@ impl Downloader {
                         .hover(|s| s.bg(rgb(pal().surface1)))
                         .active(|s| s.bg(rgba(accent_alpha(0x40))))
                         .on_click(cx.listener(|this, _, _, cx| this.paste_button(cx)))
-                        .child("⧉"),
+                        .child(icon("icons/clipboard-paste.svg", 16.0, pal().subtext)),
                 )
             })
             .child(
@@ -3369,15 +3492,18 @@ impl Downloader {
                     .rounded_2xl()
                     .bg(rgba((color << 8) | 0x2e))
                     .child(
-                        primary_button("primary", label, color)
+                        primary_button("primary", String::new(), color)
                             .h(px(42.))
                             .flex()
                             .items_center()
-                            // The label is an icon now: a fixed width keeps the button the same
-                            // target as ⇩ → ⇩ 12 → ✕, and a larger size keeps it legible.
-                            .text_xl()
-                            .min_w(px(76.))
+                            .gap_1p5()
+                            // Icon-led target: a fixed width keeps the button the same size
+                            // across download / count / cancel.
+                            .text_sm()
+                            .min_w(px(84.))
                             .justify_center()
+                            .child(icon(icon_path, 16.0, on_accent()))
+                            .when(!label.is_empty(), |d| d.child(label))
                             .opacity(1.0 - anim::HOVER_DIM * self.primary_hover)
                             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                                 this.primary_hover_target = if *hovered { 1.0 } else { 0.0 };
@@ -3400,6 +3526,13 @@ impl Downloader {
     /// Options apply as they are clicked; the absence of a Save button is the point.
     fn settings_view(&self, cx: &mut Context<Self>) -> Div {
         const PAGES: [&str; 5] = ["Download", "Content", "Behaviour", "Appearance", "Data"];
+        const PAGE_ICONS: [&str; 5] = [
+            "icons/download.svg",
+            "icons/file-text.svg",
+            "icons/zap.svg",
+            "icons/palette.svg",
+            "icons/database.svg",
+        ];
         let page = self.settings_page.min(PAGES.len() - 1);
 
         let nav: Vec<AnyElement> = PAGES
@@ -3409,6 +3542,9 @@ impl Downloader {
                 let dimmed = self.hover_nav.is_some_and(|h| h != i);
                 let el = div()
                     .id(("snav", i))
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .px_3()
                     .py_2()
                     .rounded_xl()
@@ -3416,6 +3552,7 @@ impl Downloader {
                     .cursor_pointer()
                     .font_weight(if page == i { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                     .text_color(if page == i { rgb(on_accent()) } else { rgb(pal().subtext) })
+                    .child(icon(PAGE_ICONS[i], 14.0, if page == i { on_accent() } else { pal().overlay }))
                     .when(page == i, |d| d.bg(sheen!(pal().accent)).shadow_sm())
                     .when(page != i, |d| {
                         d.hover(|s| s.bg(rgba(wash_hi_c())).text_color(rgb(pal().text)))
@@ -3538,7 +3675,7 @@ impl Downloader {
                     .child(shown),
             )
             .child(
-                chip(("pr", label.len()), "↗", false).on_click(
+                icon_chip(("pr", label.len()), "icons/square-arrow-out-up-right.svg", false).on_click(
                     cx.listener(move |_, _, _, _| util::reveal(&target)),
                 ),
             )
@@ -3594,7 +3731,7 @@ impl Downloader {
                                             .child(st.out_dir.display().to_string()),
                                     ),
                             )
-                            .child(chip(("folder", 1), "↗", false).on_click(
+                            .child(icon_chip(("folder", 1), "icons/square-arrow-out-up-right.svg", false).on_click(
                                 cx.listener(|this, _, _, _| util::reveal(&this.settings.out_dir)),
                             )),
                     )
@@ -3685,7 +3822,7 @@ impl Downloader {
         let save_to = vec![
             chip(("folder", 0), "Change", false)
                 .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))),
-            chip(("folder", 1), "↗", false)
+            icon_chip(("folder", 1), "icons/square-arrow-out-up-right.svg", false)
                 .on_click(cx.listener(|this, _, _, _| util::reveal(&this.settings.out_dir))),
         ];
         let sweep = vec![chip(("sweep", 0), "Clean temp files", false)
@@ -3862,7 +3999,7 @@ impl Downloader {
                         .child(chip(("sel", 1), "None", false).on_click(
                             cx.listener(|this, _, _, cx| this.select_all(false, cx)),
                         ))
-                        .child(chip(("sel", 2), "✕", false).on_click(
+                        .child(icon_chip(("sel", 2), "icons/x.svg", false).on_click(
                             cx.listener(|this, _, _, cx| this.discard(cx)),
                         )),
                 );
@@ -3910,7 +4047,7 @@ impl Downloader {
                                         rgb(on_accent()),
                                     ))
                                 })
-                                .when(!anim::motion(), |d| d.child("✓")),
+                                .when(!anim::motion(), |d| d.child(icon("icons/check.svg", 18.0, on_accent()))),
                         )
                         .child(
                             div()
@@ -3928,7 +4065,7 @@ impl Downloader {
                         ),
                 )
                 .child(
-                    primary_button("open-result", "↗".into(), pal().accent).on_click(
+                    primary_button("open-result", "Open".into(), pal().accent).child(icon("icons/square-arrow-out-up-right.svg", 14.0, on_accent())).on_click(
                         cx.listener(|this, _, _, _| util::reveal(&this.result_target())),
                     ),
                 );
@@ -4009,12 +4146,12 @@ impl Downloader {
                             )
                             .when(retry_count > 0 && idle, |d| {
                                 d.child(
-                                    chip(("retry", 0), &format!("↻ {retry_count}"), false)
+                                    chip_with_icon(("retry", 0), &format!("Retry {retry_count}"), "icons/rotate-ccw.svg", false)
                                         .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                                 )
                             })
                             .when(stats.done > 0 && idle, |d| {
-                                d.child(chip(("open-result", 0), "↗", false).on_click(
+                                d.child(icon_chip(("open-result", 0), "icons/square-arrow-out-up-right.svg", false).on_click(
                                     cx.listener(|this, _, _, _| {
                                         util::reveal(&this.result_target())
                                     }),
@@ -4055,13 +4192,13 @@ impl Downloader {
         let weak = cx.entity().downgrade();
 
         let (glyph, glyph_col) = match &it.status {
-            Status::Queued => ("·", pal().overlay),
-            Status::Active => ("↓", pal().accent),
-            Status::Merging => ("…", pal().yellow),
-            Status::Done => ("✓", pal().green),
-            Status::Skipped => ("=", pal().subtext),
-            Status::Failed(_) => ("✕", pal().red),
-            Status::Cancelled => ("–", pal().overlay),
+            Status::Queued => ("icons/clock.svg", pal().overlay),
+            Status::Active => ("icons/arrow-down.svg", pal().accent),
+            Status::Merging => ("icons/ellipsis.svg", pal().yellow),
+            Status::Done => ("icons/check.svg", pal().green),
+            Status::Skipped => ("icons/equal.svg", pal().subtext),
+            Status::Failed(_) => ("icons/x.svg", pal().red),
+            Status::Cancelled => ("icons/minus.svg", pal().overlay),
         };
         // The bar draws the eased value; `bar_col` still follows the real status.
         let bar_col = match &it.status {
@@ -4102,7 +4239,7 @@ impl Downloader {
         let badge_child: AnyElement = if matches!(it.status, Status::Done) && anim::motion() {
             motion::drawn_check(&format!("row-chk-{}", it.id), 14.0, rgb(pal().green))
         } else {
-            glyph.to_string().into_any_element()
+            icon(glyph, 12.0, glyph_col).into_any_element()
         };
 
         let lead: AnyElement = if review {
@@ -4290,7 +4427,7 @@ impl Downloader {
             .when(
                 self.phase == Phase::Idle && matches!(it.status, Status::Failed(_) | Status::Cancelled),
                 |d| {
-                    d.child(chip(("again", ix), "↻", false).on_click(cx.listener(
+                    d.child(icon_chip(("again", ix), "icons/rotate-ccw.svg", false).on_click(cx.listener(
                         move |this, _, _, cx| this.retry_one(ix, cx),
                     )))
                 },
@@ -4302,7 +4439,7 @@ impl Downloader {
                     // people to History to find the same row again.
                     let path = self.saved.get(&it.id).cloned();
                     match path {
-                        Some(p) => d.child(chip(("open", ix), "↗", false).on_click(
+                        Some(p) => d.child(icon_chip(("open", ix), "icons/square-arrow-out-up-right.svg", false).on_click(
                             cx.listener(move |_, _, _, _| util::reveal(&p)),
                         )),
                         None => d,
@@ -4315,7 +4452,7 @@ impl Downloader {
                     div()
                         .opacity(0.)
                         .group_hover("row", |s| s.opacity(1.))
-                        .child(chip(("rm", ix), "✕", false).on_click(cx.listener(
+                        .child(icon_chip(("rm", ix), "icons/x.svg", false).on_click(cx.listener(
                             move |this, _, _, cx| this.remove_item(ix, cx),
                         ))),
                 )
@@ -4390,7 +4527,8 @@ impl Downloader {
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(pal().text))
-                        .child(if wide == 1 { "Remove" } else { "←" }),
+                        .when(wide == 1, |d| d.child("Remove"))
+                        .when(wide == 0, |d| d.child(icon("icons/arrow-left.svg", 16.0, pal().text))),
                 )
                 .child(
                     div()
@@ -4511,7 +4649,7 @@ impl Downloader {
             let on = self.settings.animations;
             return anim::fade(
                 empty_state(
-                    "↓",
+                    "icons/download.svg",
                     if fetching { "Fetching video info…" } else { "Queue is empty" },
                     &["Paste several links at once to queue them together."],
                     fetching && on,
@@ -4544,7 +4682,7 @@ impl Downloader {
             return div()
                 .size_full()
                 .child(empty_state(
-                    "⌕",
+                    "icons/search.svg",
                     "Nothing in the queue matches",
                     &["Clear the filter to see everything again."],
                     self.settings.animations,
@@ -4593,13 +4731,7 @@ impl Downloader {
                             .border_1()
                             .border_color(rgba(line_c()))
                             .overflow_hidden()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_sm()
-                                    .text_color(rgb(pal().overlay))
-                                    .child("⌕"),
-                            )
+                            .child(icon("icons/search.svg", 14.0, pal().overlay))
                             .child(self.queue_filter.clone()),
                     )
                     .child(
@@ -4614,7 +4746,7 @@ impl Downloader {
                             .child(count),
                     )
                     .when(filtering, |d| {
-                        d.child(chip(("q-clear", 0), "✕", false).on_click(
+                        d.child(icon_chip(("q-clear", 0), "icons/x.svg", false).on_click(
                             cx.listener(|this, _, _, cx| this.clear_queue_filter(cx)),
                         ))
                     }),
@@ -4691,7 +4823,7 @@ impl Downloader {
                             .child(format!("{} · {}", util::format_local(e.when), folder)),
                     ),
             )
-            .child(chip(("h-open", ix), "↗", false).on_click(cx.listener(
+            .child(icon_chip(("h-open", ix), "icons/square-arrow-out-up-right.svg", false).on_click(cx.listener(
                 move |this, _, _, _| {
                     // The file when it is known and still there, else the folder it went into.
                     if let Some(e) = this.history.get(ix) {
@@ -4699,7 +4831,7 @@ impl Downloader {
                     }
                 },
             )))
-            .child(chip(("h-again", ix), "↻", false).on_click(cx.listener(
+            .child(icon_chip(("h-again", ix), "icons/rotate-ccw.svg", false).on_click(cx.listener(
                 move |this, _, _, cx| this.redownload(ix, cx),
             )));
 
@@ -4778,7 +4910,7 @@ impl Downloader {
                             .text_xs()
                             .text_color(rgb(badge_col))
                             .bg(rgba((badge_col << 8) | 0x22))
-                            .child(if paused { "‖" } else { "↻" }),
+                            .child(icon(if paused { "icons/pause.svg" } else { "icons/clock.svg" }, 12.0, badge_col)),
                     )
                     .child(
                         div()
@@ -4812,7 +4944,7 @@ impl Downloader {
                             ),
                     )
                     .child(fan_chip(
-                        chip(("w-dir-row", w.url.len()), "↗", false).on_click(
+                        icon_chip(("w-dir-row", w.url.len()), "icons/folder-open.svg", false).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.pick_watch_folder(url_for_dir.clone(), cx)
                             }),
@@ -4822,7 +4954,7 @@ impl Downloader {
                         open,
                     ))
                     .child(fan_chip(
-                        chip(("w-now", w.url.len()), "↻", false).on_click(
+                        icon_chip(("w-now", w.url.len()), "icons/refresh-cw.svg", false).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.watch_all = false;
                                 this.check_one(&url_for_now, cx)
@@ -4833,7 +4965,7 @@ impl Downloader {
                         open,
                     ))
                     .child(fan_chip(
-                        chip(("w-get", w.url.len()), "⇩", false).on_click(cx.listener(
+                        icon_chip(("w-get", w.url.len()), "icons/download.svg", false).on_click(cx.listener(
                             move |this, _, _, cx| this.watch_get_all(&url_for_get, cx),
                         )),
                         wi,
@@ -4841,9 +4973,9 @@ impl Downloader {
                         open,
                     ))
                     .child(fan_chip(
-                        chip(
+                        icon_chip(
                             ("w-pause", w.url.len()),
-                            if paused { "▶" } else { "‖" },
+                            if paused { "icons/play.svg" } else { "icons/pause.svg" },
                             paused,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -4854,7 +4986,7 @@ impl Downloader {
                         open,
                     ))
                     .child(fan_chip(
-                        chip(("w-rm", w.url.len()), "✕", false)
+                        icon_chip(("w-rm", w.url.len()), "icons/trash.svg", false)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.watch_remove(&url_for_remove, cx)
                             })),
@@ -4882,7 +5014,7 @@ impl Downloader {
 
         let body: AnyElement = if self.watches.is_empty() {
             empty_state(
-                "↻",
+                "icons/clock.svg",
                 "Nothing on watch",
                 &[
                     "Paste a playlist link above, pick where it goes, then Add watch.",
@@ -5064,14 +5196,11 @@ impl Downloader {
                                             .bg(rgb(pal().surface1)),
                                     )
                                     .child(
-                                        chip(
+                                        chip_with_icon(
                                             ("w-launch", 0),
-                                            if self.settings.watch_on_launch {
-                                                "✓ On launch"
-                                            } else {
-                                                "On launch"
-                                            },
-                                            false,
+                                            "On launch",
+                                            if self.settings.watch_on_launch { "icons/check.svg" } else { "icons/clock.svg" },
+                                            self.settings.watch_on_launch,
                                         )
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.edit(cx, |s| s.watch_on_launch = !s.watch_on_launch)
@@ -5104,11 +5233,11 @@ impl Downloader {
         }
 
         let body: AnyElement = if count == 0 {
-            empty_state("✓", "No downloads yet", &["Finished downloads are listed here."], false)
+            empty_state("icons/check.svg", "No downloads yet", &["Finished downloads are listed here."], false)
                 .into_any_element()
         } else if shown.is_empty() {
             let line = format!("Nothing here matches “{query}”.");
-            empty_state("⌕", "No matches", &[line.as_str()], false).into_any_element()
+            empty_state("icons/search.svg", "No matches", &[line.as_str()], false).into_any_element()
         } else {
             // The list indexes the *filtered* set; each row maps back to its real entry so the
             // open/re-download chips still point at the right file.
@@ -5173,18 +5302,12 @@ impl Downloader {
                                         .border_1()
                                         .border_color(rgba(line_c()))
                                         .overflow_hidden()
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_sm()
-                                                .text_color(rgb(pal().overlay))
-                                                .child("⌕"),
-                                        )
+                                        .child(icon("icons/search.svg", 14.0, pal().overlay))
                                         .child(self.hist_filter.clone()),
                                 )
                                 .when(!query.is_empty(), |d| {
                                     d.child(
-                                        chip(("h-clear-q", 0), "✕", false).on_click(
+                                        icon_chip(("h-clear-q", 0), "icons/x.svg", false).on_click(
                                             cx.listener(|this, _, _, cx| this.clear_hist_filter(cx)),
                                         ),
                                     )
@@ -5537,7 +5660,7 @@ fn main() {
         previous(info);
     }));
 
-    Application::new().run(|cx: &mut App| {
+    Application::new().with_assets(AppAssets).run(|cx: &mut App| {
         cx.on_window_closed(|cx| {
             engine::cancel_all(); // never leave yt-dlp running behind a closed window
             if cx.windows().is_empty() {
