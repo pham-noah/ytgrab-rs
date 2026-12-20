@@ -84,7 +84,7 @@ impl Render for DragPreview {
             .px_3()
             .py_2()
             .rounded_xl()
-            .bg(rgb(pal().base))
+            .bg(rgb(pal().raised))
             .border_1()
             .border_color(rgb(pal().accent))
             .shadow_lg()
@@ -127,6 +127,7 @@ pub struct Pal {
     pub base: u32,
     pub surface0: u32,
     pub surface1: u32,
+    pub raised: u32,
     pub overlay: u32,
     pub subtext: u32,
     pub text: u32,
@@ -134,43 +135,48 @@ pub struct Pal {
     pub green: u32,
     pub red: u32,
     pub yellow: u32,
+    pub danger: u32,
     /// Which table this is. Colour alone cannot answer it — `accent` is the same hex in both —
     /// and a few widgets need to know (a pastel label reads on Mocha and vanishes on Latte).
     pub light: bool,
 }
 
 impl Pal {
-    /// Catppuccin Mocha.
+    /// Fluent dark: near-neutral surfaces, hairline borders; text stays Catppuccin.
     pub const DARK: Pal = Pal {
-        crust: 0x11111b,
-        mantle: 0x181825,
-        base: 0x1e1e2e,
-        surface0: 0x313244,
-        surface1: 0x45475a,
-        overlay: 0x8a90ab, // lifted from Mocha's 0x6c7086 (3.4:1) to 5.2:1 on `base`
-        subtext: 0xa6adc8,
-        text: 0xcdd6f4,
+        crust: 0x0b0b0f,
+        mantle: 0x141419,
+        base: 0x1b1b21,
+        surface0: 0x23232b,
+        surface1: 0x2c2c36,
+        raised: 0x2e2e38,
+        overlay: 0x9a9cab,
+        subtext: 0xb4b8c8,
+        text: 0xf2f3f8,
         accent: 0x2dd4bf,
-        green: 0xa6e3a1,
-        red: 0xf38ba8,
-        yellow: 0xf9e2af,
+        green: 0x3fb96f,
+        red: 0xfb7185,
+        yellow: 0xf5c451,
+        danger: 0xff99a4,
         light: false,
     };
 
-    /// Catppuccin Latte.
+    /// Fluent light: white content on a pale window; text stays Latte-deepened.
     pub const LIGHT: Pal = Pal {
-        crust: 0xdce0e8,
-        mantle: 0xe6e9ef,
-        base: 0xeff1f5,
-        surface0: 0xccd0da,
-        surface1: 0xbcc0cc,
-        overlay: 0x646779, // darkened from Latte's 0x8c8fa1 (2.8:1) to 4.9:1 on `base`
-        subtext: 0x585b72,
-        text: 0x4c4f69,
+        crust: 0xe9eaee,
+        mantle: 0xf3f4f6,
+        base: 0xffffff,
+        surface0: 0xf0f1f4,
+        surface1: 0xe2e4ea,
+        raised: 0xffffff,
+        overlay: 0x5c606e,
+        subtext: 0x4a4d5e,
+        text: 0x1c1e26,
         accent: 0x2dd4bf,
-        green: 0x40a02b,
-        red: 0xd20f39,
-        yellow: 0xdf8e1d,
+        green: 0x1f8a4c,
+        red: 0xc42b1c,
+        yellow: 0xb7791f,
+        danger: 0xc42b1c,
         light: true,
     };
 }
@@ -204,6 +210,26 @@ fn on_accent() -> u32 {
 /// The accent at a given opacity (`0x26` ≈ 15%), for tints that should follow the accent.
 fn accent_alpha(a: u32) -> u32 {
     (pal().accent << 8) | (a & 0xff)
+}
+
+fn line_c() -> u32 {
+    if pal().light { 0x00000012 } else { 0xffffff14 }
+}
+
+fn divider_c() -> u32 {
+    if pal().light { 0x00000012 } else { 0xffffff12 }
+}
+
+fn wash_c() -> u32 {
+    if pal().light { 0x0000000a } else { 0xffffff0d }
+}
+
+fn wash_hi_c() -> u32 {
+    if pal().light { 0x00000012 } else { 0xffffff17 }
+}
+
+fn section_label_c() -> u32 {
+    pal().overlay
 }
 
 // ───────────────────────────── state ─────────────────────────────
@@ -2283,8 +2309,8 @@ fn tab_pill(id: (&'static str, usize), label: &str, active: bool) -> Stateful<Di
         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
         .cursor_pointer()
         .text_color(if active { rgb(on_accent()) } else { rgb(pal().subtext) })
-        .when(active, |d| d.bg(rgb(pal().accent)))
-        .when(!active, |d| d.hover(|s| s.bg(rgb(pal().surface0)).text_color(rgb(pal().text))))
+        .when(active, |d| d.bg(sheen!(pal().accent)).shadow_sm())
+        .when(!active, |d| d.hover(|s| s.bg(rgba(wash_hi_c())).text_color(rgb(pal().text))))
         .child(label.to_string())
 }
 
@@ -2369,12 +2395,18 @@ fn switch(id: (&'static str, usize), on: bool) -> Stateful<Div> {
         .flex_none()
         .px_0p5()
         .rounded_full()
+        .border_1()
+        .border_color(rgba(0x00000000))
         .flex()
         .items_center()
         .cursor_pointer()
         .when(on, |d| d.justify_end().bg(sheen!(pal().accent)))
         .when(!on, |d| {
-            d.justify_start().bg(rgb(pal().surface1)).hover(|s| s.bg(rgb(pal().overlay)))
+            d.justify_start()
+                .bg(rgba(wash_hi_c()))
+                .border_1()
+                .border_color(rgba(line_c()))
+                .hover(|s| s.bg(rgb(pal().surface1)))
         })
         .child(knob)
 }
@@ -2415,9 +2447,9 @@ fn segmented(label: &str, chips: Vec<Stateful<Div>>) -> Div {
                 .gap_0p5()
                 .p_0p5()
                 .rounded_full()
-                .bg(rgb(pal().crust))
+                .bg(rgba(wash_c()))
                 .border_1()
-                .border_color(rgb(pal().surface0))
+                .border_color(rgba(line_c()))
                 .children(chips),
         )
 }
@@ -2468,15 +2500,15 @@ fn section(title: &str, rows: Vec<Div>) -> Div {
         .child(
             div()
                 .px_1()
-                .text_xs()
+                .text_size(px(10.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(pal().accent))
+                .text_color(rgb(section_label_c()))
                 .child(title.to_uppercase()),
         )
         .child(card().px_4().flex().flex_col().children(rows.into_iter().enumerate().map(
             |(i, r)| {
                 if i < last {
-                    r.border_b_1().border_color(rgb(pal().surface0))
+                    r.border_b_1().border_color(rgba(divider_c()))
                 } else {
                     r
                 }
@@ -2491,13 +2523,20 @@ fn chip(id: (&'static str, usize), label: &str, active: bool) -> Stateful<Div> {
         .py_1()
         .rounded_md()
         .text_sm()
+        .font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL })
         .cursor_pointer()
         .border_1()
-        .border_color(if active { rgb(pal().accent) } else { rgb(pal().surface1) })
-        .bg(if active { rgba(accent_alpha(0x26)) } else { rgb(pal().crust) })
+        .border_color(if active { rgba(accent_alpha(0xb0)) } else { rgba(line_c()) })
+        .bg(if active { rgba(accent_alpha(0x2e)) } else { rgba(wash_c()) })
         .text_color(if active { rgb(pal().accent) } else { rgb(pal().subtext) })
-        .hover(|s| s.bg(rgb(pal().surface0)))
-        .active(|s| s.bg(rgba(accent_alpha(0x40))))
+        .hover(|s| {
+            if active {
+                s.bg(rgba(accent_alpha(0x3d)))
+            } else {
+                s.bg(rgba(wash_hi_c())).text_color(rgb(pal().text))
+            }
+        })
+        .active(|s| s.bg(rgba(accent_alpha(0x4d))))
         .child(label.to_string())
 }
 
@@ -2568,7 +2607,12 @@ fn fan_chip(el: Stateful<Div>, wi: usize, k: usize, open: bool) -> AnyElement {
 }
 
 fn card() -> Div {
-    div().rounded_xl().bg(rgb(pal().base)).border_1().border_color(rgb(pal().surface0))
+    div()
+        .rounded_xl()
+        .bg(rgb(pal().base))
+        .border_1()
+        .border_color(rgba(line_c()))
+        .shadow_sm()
 }
 
 fn checkbox(on: bool) -> Div {
@@ -2578,8 +2622,8 @@ fn checkbox(on: bool) -> Div {
         .flex_none()
         .rounded_md()
         .border_1()
-        .border_color(if on { rgb(pal().accent) } else { rgb(pal().surface1) })
-        .bg(if on { rgb(pal().accent) } else { rgb(pal().crust) })
+        .border_color(if on { rgb(pal().accent) } else { rgba(line_c()) })
+        .bg(if on { rgb(pal().accent) } else { rgba(wash_c()) })
         .text_color(rgb(on_accent()))
         .text_xs()
         .flex()
@@ -2860,7 +2904,7 @@ fn progress_bar(frac: f32, color: u32, height: f32, alive: bool) -> Div {
         .w_full()
         .rounded_full()
         .overflow_hidden()
-        .bg(rgb(pal().surface0))
+        .bg(rgba(wash_hi_c()))
         .child(fill)
 }
 
@@ -3372,9 +3416,9 @@ impl Downloader {
                     .cursor_pointer()
                     .font_weight(if page == i { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                     .text_color(if page == i { rgb(on_accent()) } else { rgb(pal().subtext) })
-                    .when(page == i, |d| d.bg(sheen!(pal().accent)))
+                    .when(page == i, |d| d.bg(sheen!(pal().accent)).shadow_sm())
                     .when(page != i, |d| {
-                        d.hover(|s| s.bg(rgb(pal().surface0)).text_color(rgb(pal().text)))
+                        d.hover(|s| s.bg(rgba(wash_hi_c())).text_color(rgb(pal().text)))
                     })
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         let next = if *hovered {
@@ -4131,7 +4175,7 @@ impl Downloader {
                 .flex_none()
                 .rounded_lg()
                 .border_1()
-                .border_color(rgb(pal().surface0))
+                .border_color(rgba(line_c()))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => div()
@@ -4140,8 +4184,8 @@ impl Downloader {
                 .flex_none()
                 .rounded_lg()
                 .border_1()
-                .border_color(rgb(pal().surface0))
-                .bg(rgb(pal().surface1))
+                .border_color(rgba(line_c()))
+                .bg(rgba(wash_c()))
                 .into_any_element(),
         };
         // Video-site style: the duration sits in a dark corner badge on the picture.
@@ -4209,7 +4253,7 @@ impl Downloader {
             .rounded_xl()
             .when(dim, |d| d.opacity(0.45))
             .when(review && it.selected, |d| d.bg(rgba(accent_alpha(0x14))))
-            .hover(|s| s.bg(rgb(pal().surface0)))
+            .hover(|s| s.bg(rgba(wash_hi_c())))
             .when(review, |d| {
                 d.cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_item(ix, cx)))
@@ -4544,10 +4588,10 @@ impl Downloader {
                             .items_center()
                             .gap_2()
                             .px_3()
-                            .rounded_lg()
-                            .bg(rgb(pal().crust))
+                            .rounded_md()
+                            .bg(rgba(wash_c()))
                             .border_1()
-                            .border_color(rgb(pal().surface1))
+                            .border_color(rgba(line_c()))
                             .overflow_hidden()
                             .child(
                                 div()
@@ -4602,7 +4646,7 @@ impl Downloader {
                 .flex_none()
                 .rounded_lg()
                 .border_1()
-                .border_color(rgb(pal().surface1))
+                .border_color(rgba(line_c()))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => div()
@@ -4611,8 +4655,8 @@ impl Downloader {
                 .flex_none()
                 .rounded_lg()
                 .border_1()
-                .border_color(rgb(pal().surface1))
-                .bg(rgb(pal().surface1))
+                .border_color(rgba(line_c()))
+                .bg(rgba(wash_c()))
                 .into_any_element(),
         };
         let tile = div()
@@ -4623,9 +4667,7 @@ impl Downloader {
             .items_center()
             .gap_3()
             .rounded_xl()
-            // Hover lift: the tile gains a shadow under the cursor, so it reads as a card you can
-            // press rather than a line in a table.
-            .hover(|s| s.bg(rgb(pal().surface0)).shadow_md())
+            .hover(|s| s.bg(rgba(wash_hi_c())).shadow_sm())
             .child(thumb)
             .child(
                 div()
@@ -4723,9 +4765,7 @@ impl Downloader {
                     .px_3()
                     .py_2p5()
                     .rounded_xl()
-                    // Hover lift: the tile gains a shadow under the cursor, so it reads as a card you can
-                    // press rather than a line in a table.
-                    .hover(|s| s.bg(rgb(pal().surface0)).shadow_md())
+                    .hover(|s| s.bg(rgba(wash_hi_c())).shadow_sm())
                     .child(
                         div()
                             .w(px(22.))
@@ -4978,7 +5018,8 @@ impl Downloader {
                     .rounded_xl()
                     .bg(rgb(pal().base))
                     .border_1()
-                    .border_color(rgb(pal().surface0))
+                    .border_color(rgba(line_c()))
+                    .shadow_sm()
                     .overflow_hidden()
                     .child(body),
             )
@@ -5127,10 +5168,10 @@ impl Downloader {
                                         .items_center()
                                         .gap_2()
                                         .px_3()
-                                        .rounded_lg()
-                                        .bg(rgb(pal().crust))
+                                        .rounded_md()
+                                        .bg(rgba(wash_c()))
                                         .border_1()
-                                        .border_color(rgb(pal().surface1))
+                                        .border_color(rgba(line_c()))
                                         .overflow_hidden()
                                         .child(
                                             div()
@@ -5167,7 +5208,8 @@ impl Downloader {
                     .rounded_xl()
                     .bg(rgb(pal().base))
                     .border_1()
-                    .border_color(rgb(pal().surface0))
+                    .border_color(rgba(line_c()))
+                    .shadow_sm()
                     .overflow_hidden()
                     .child(body),
             )
@@ -5339,7 +5381,8 @@ impl Downloader {
                 .rounded_xl()
                 .bg(rgb(pal().base))
                 .border_1()
-                .border_color(rgb(pal().surface0))
+                .border_color(rgba(line_c()))
+                .shadow_sm()
                 .overflow_hidden()
                 .child(self.queue_view(cx)),
         )
@@ -5386,9 +5429,9 @@ impl Downloader {
                 .px_3()
                 .py_2()
                 .rounded_xl()
-                .bg(rgb(pal().base))
+                .bg(rgb(pal().raised))
                 .border_1()
-                .border_color(rgb(pal().accent))
+                .border_color(rgba(line_c()))
                 .shadow_lg()
                 .text_sm()
                 .text_color(rgb(pal().text))
