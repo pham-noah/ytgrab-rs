@@ -3,6 +3,10 @@
 Paste one or more YouTube video or playlist links, get the files. A GPUI desktop app that
 drives yt-dlp. First launch downloads yt-dlp, ffmpeg and Deno for you.
 
+<p align="center">
+  <a href="https://discord.gg/tz42eZyNtD"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Join the Discord"></a>
+</p>
+
 ![ytgrab](assets/screenshot.png)
 
 ## Install
